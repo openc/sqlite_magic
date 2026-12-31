@@ -62,12 +62,13 @@ module SqliteMagic
     # This is an (expensive) convenience method to insert a row (for given unique keys), or if the row already exists
     #
     def insert_or_update(uniq_keys, values_hash, tbl_name='main_table', opts={})
+      values_hash = bind_values(values_hash)
       all_field_names = values_hash.keys
       field_names_as_symbol_string = all_field_names.map{ |k| ":#{k}" }.join(',') # need to appear as symbols
       sql_statement = "INSERT INTO #{tbl_name} (#{format_field_names_as_string(all_field_names)}) VALUES (#{field_names_as_symbol_string})"
       database.execute(sql_statement, values_hash)
     rescue SQLite3::ConstraintException => e
-      unique_key_constraint = uniq_keys.map { |k| "'#{k}'=:#{k}" }.join(' AND ')
+      unique_key_constraint = uniq_keys.map { |k| %Q{"#{k.to_s.gsub('"', '""')}"=:#{k}} }.join(' AND ')
       update_keys = values_hash.keys
       update_keys -= uniq_keys if !opts[:update_unique_keys]
       update_sql = update_keys.map { |k| "'#{k}'=:#{k}" }.join(', ')
@@ -99,7 +100,7 @@ module SqliteMagic
           # each other in UNIQUE indexes. See http://www.sqlite.org/lang_createindex.html
           raise DatabaseError.new("Data has nil value for unique key. Unique keys are #{uniq_keys}. Offending data: #{values_hash.inspect}") unless uniq_keys.all?{ |k| values_hash[k] }
           sql_query =  "INSERT OR REPLACE INTO #{tbl_name} (#{all_field_names_as_string}) VALUES (#{all_field_names_as_symbol_string})"
-          database.execute(sql_query, values_hash)
+          database.execute(sql_query, bind_values(values_hash))
         end
       rescue SQLite3::SQLException => e
         puts "Exception (#{e.inspect}) raised" if verbose?
@@ -176,6 +177,12 @@ module SqliteMagic
     # end
 
     private
+
+    def bind_values(values)
+      values.each_with_object({}) do |(key, value), bindings|
+        bindings[key] = value.is_a?(Symbol) ? value.to_s : value
+      end
+    end
 
     # Correctly formats an array of field names ready for SQL statements
     def format_field_names_as_string(array)
